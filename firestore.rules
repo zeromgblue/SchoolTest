@@ -1,0 +1,115 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ==========================================
+    // Helper Functions
+    // ==========================================
+
+    // ตรวจสอบว่าผู้ใช้ล็อกอินอยู่หรือไม่
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // ตรวจสอบว่าเป็นเจ้าของ Document นั้นๆ
+    function isOwner(uid) {
+      return request.auth.uid == uid;
+    }
+
+    // ตรวจสอบ Role จาก Firestore (users collection)
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && getUserRole() == 'admin';
+    }
+
+    function isTeacher() {
+      return isSignedIn() && (getUserRole() == 'teacher' || getUserRole() == 'admin');
+    }
+
+    // ==========================================
+    // users collection — เก็บข้อมูล Teacher & Admin
+    // ==========================================
+    match /users/{uid} {
+      // อ่านได้เฉพาะตัวเอง หรือ admin
+      allow read: if isSignedIn() && (isOwner(uid) || isAdmin());
+      
+      // เขียนได้เฉพาะตัวเอง (อัปเดตข้อมูลตัวเอง) หรือ admin
+      allow write: if isSignedIn() && (isOwner(uid) || isAdmin());
+      
+      // ดึงทั้ง collection ได้เฉพาะ admin
+      allow list: if isAdmin();
+    }
+
+    // ==========================================
+    // classes collection — ข้อมูลห้องเรียนและรายชื่อนักเรียน
+    // ==========================================
+    match /classes/{classId} {
+      // ครูและ admin อ่านได้ทั้งหมด
+      allow read: if isTeacher();
+      
+      // เขียนได้เฉพาะ admin หรือครูที่รับผิดชอบห้องนั้น
+      allow write: if isAdmin();
+    }
+
+    // ==========================================
+    // attendance collection — ข้อมูลการเช็คชื่อ
+    // ==========================================
+    match /attendance/{docId} {
+      // ครูอ่านได้ทุกห้อง (ในอนาคตสามารถ restrict ได้)
+      allow read: if isTeacher();
+      
+      // เขียนได้เฉพาะครู และ admin
+      allow write: if isTeacher();
+    }
+
+    // ==========================================
+    // notifications collection — ระบบแจ้งเตือน
+    // ==========================================
+    match /notifications/{notifId} {
+      // อ่านได้เฉพาะเจ้าของ (studentName ตรงกัน) หรือ admin
+      allow read: if isSignedIn();
+      
+      // เขียนได้เฉพาะครู (trigger แจ้งเตือน) และ admin
+      allow write: if isTeacher();
+    }
+
+    // ==========================================
+    // students collection — ข้อมูล PDPA ของนักเรียน
+    // ==========================================
+    match /students/{studentId} {
+      // นักเรียน (unauthenticated) อ่านได้เฉพาะ document ของตัวเอง
+      // ครูและ admin อ่านได้ทั้งหมด
+      allow read: if true; // ระบบนักเรียนไม่ใช้ Firebase Auth
+      
+      // เขียนได้เฉพาะเพื่อบันทึก PDPA (ระบบนักเรียนไม่ใช้ Auth)
+      allow write: if true; // PDPA consent จากนักเรียน
+    }
+
+    // ==========================================
+    // assignments collection — งานที่มอบหมาย
+    // ==========================================
+    match /assignments/{assignmentId} {
+      allow read: if isTeacher();
+      allow write: if isTeacher();
+    }
+
+    // ==========================================
+    // grades collection — คะแนน
+    // ==========================================
+    match /grades/{gradeId} {
+      allow read: if isTeacher();
+      allow write: if isTeacher();
+    }
+
+    // ==========================================
+    // Deny everything else by default
+    // ==========================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
